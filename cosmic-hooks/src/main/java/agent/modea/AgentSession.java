@@ -1,0 +1,524 @@
+/*
+ * Mode A agent session — attaches to an online Character or holds a demo world.
+ */
+package agent.modea;
+
+import client.Character;
+import client.inventory.Inventory;
+import client.inventory.InventoryType;
+import client.inventory.Item;
+import net.server.Server;
+import net.server.channel.Channel;
+import net.server.world.World;
+import server.life.Monster;
+import server.life.NPC;
+import server.maps.MapItem;
+import server.maps.MapObject;
+import server.maps.MapleMap;
+import server.maps.Portal;
+
+import java.awt.Point;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
+
+final class AgentSession {
+    private static final ConcurrentHashMap<String, AgentSession> BY_TOKEN = new ConcurrentHashMap<>();
+
+    final String token;
+    volatile Character character; // null => demo mode
+    private final DemoWorld demo;
+
+    private AgentSession(String token, Character character, DemoWorld demo) {
+        this.token = token;
+        this.character = character;
+        this.demo = demo;
+    }
+
+    static AgentSession createAttached(Character chr) {
+        String token = UUID.randomUUID().toString();
+        AgentSession s = new AgentSession(token, chr, null);
+        BY_TOKEN.put(token, s);
+        return s;
+    }
+
+    static AgentSession createDemo() {
+        String token = UUID.randomUUID().toString();
+        AgentSession s = new AgentSession(token, null, new DemoWorld());
+        BY_TOKEN.put(token, s);
+        return s;
+    }
+
+    static AgentSession get(String token) {
+        if (token == null || token.isBlank()) {
+            return null;
+        }
+        return BY_TOKEN.get(token);
+    }
+
+    void detach() {
+        BY_TOKEN.remove(token);
+        character = null;
+    }
+
+    boolean isDemo() {
+        return character == null;
+    }
+
+    Map<String, Object> snapshot() {
+        if (character != null) {
+            return snapshotCharacter(character);
+        }
+        return demo.snapshot();
+    }
+
+    Map<String, Object> move(int x, int y) {
+        if (character != null) {
+            Point pos = new Point(x, y);
+            character.getMap().movePlayer(character, pos);
+            // also set foothold-friendly position on the character object
+            character.setPosition(pos);
+            return AgentJson.mapOf("ok", true, "x", x, "y", y, "mode", "live");
+        }
+        return demo.move(x, y);
+    }
+
+    Map<String, Object> attack(Integer objectId, Integer damage) {
+        int dmg = damage == null ? 1000 : damage;
+        if (character != null) {
+            MapleMap map = character.getMap();
+            Monster target = null;
+            if (objectId != null) {
+                MapObject mo = map.getMapObject(objectId);
+                if (mo instanceof Monster m) {
+                    target = m;
+                }
+            } else {
+                for (MapObject mo : map.getMonsters()) {
+                    if (mo instanceof Monster m && m.isAlive()) {
+                        target = m;
+                        break;
+                    }
+                }
+            }
+            if (target == null) {
+                return AgentJson.mapOf("ok", false, "error", "no_monster");
+            }
+            int before = target.getHp();
+            map.damageMonster(character, target, dmg);
+            return AgentJson.mapOf(
+                    "ok", true,
+                    "objectId", target.getObjectId(),
+                    "mobId", target.getId(),
+                    "damage", dmg,
+                    "hpBefore", before,
+                    "hpAfter", target.getHp(),
+                    "mode", "live"
+            );
+        }
+        return demo.attack(objectId, dmg);
+    }
+
+    Map<String, Object> loot(Integer objectId) {
+        if (character != null) {
+            MapleMap map = character.getMap();
+            MapObject ob = null;
+            if (objectId != null) {
+                ob = map.getMapObject(objectId);
+            } else {
+                for (MapObject i : map.getItems()) {
+                    ob = i;
+                    break;
+                }
+            }
+            if (!(ob instanceof MapItem)) {
+                return AgentJson.mapOf("ok", false, "error", "no_drop");
+            }
+            int oid = ob.getObjectId();
+            character.pickupItem(ob);
+            return AgentJson.mapOf("ok", true, "objectId", oid, "mode", "live");
+        }
+        return demo.loot(objectId);
+    }
+
+    Map<String, Object> inventory() {
+        if (character != null) {
+            return AgentJson.mapOf("tabs", inventoryTabs(character), "mode", "live");
+        }
+        return demo.inventory();
+    }
+
+    static List<Map<String, Object>> listOnlineCharacters() {
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (World world : Server.getInstance().getWorlds()) {
+            for (Character chr : world.getPlayerStorage().getAllCharacters()) {
+                out.add(AgentJson.mapOf(
+                        "id", chr.getId(),
+                        "name", chr.getName(),
+                        "world", chr.getWorld(),
+                        "channel", chr.getClient() != null ? chr.getClient().getChannel() : -1,
+                        "mapId", chr.getMapId(),
+                        "level", chr.getLevel()
+                ));
+            }
+        }
+        return out;
+    }
+
+    static Character findOnlineByName(String name) {
+        if (name == null || name.isBlank()) {
+            return null;
+        }
+        for (World world : Server.getInstance().getWorlds()) {
+            Character chr = world.getPlayerStorage().getCharacterByName(name);
+            if (chr != null) {
+                return chr;
+            }
+        }
+        // also scan channels in case world storage lags
+        for (Channel ch : Server.getInstance().getAllChannels()) {
+            Character chr = ch.getPlayerStorage().getCharacterByName(name);
+            if (chr != null) {
+                return chr;
+            }
+        }
+        return null;
+    }
+
+    static Map<String, Object> loginHelpers() {
+        return AgentJson.mapOf(
+                "defaultGm", AgentJson.mapOf(
+                        "username", "admin",
+                        "password", "admin",
+                        "pin", "0000",
+                        "pic", "000000"
+                ),
+                "notes", List.of(
+                        "Mode A attaches to an already-online in-game character (Cosmic-client on Windows).",
+                        "Or call session.demo for a headless protocol smoke without a Maple client.",
+                        "AUTOMATIC_REGISTER in config.yaml creates accounts on first login attempt.",
+                        "Full packet login from the SDK is intentionally out of scope for Mode A."
+                ),
+                "agentPort", AgentControlPlane.port(),
+                "maplePorts", AgentJson.mapOf("login", 8484, "channels", "7575+")
+        );
+    }
+
+    private static Map<String, Object> snapshotCharacter(Character chr) {
+        MapleMap map = chr.getMap();
+        Point pos = chr.getPosition();
+        Integer foothold = null;
+        try {
+            var fh = map.getFootholds().findBelow(pos);
+            if (fh != null) {
+                foothold = fh.getId();
+            }
+        } catch (Exception ignored) {
+        }
+
+        List<Map<String, Object>> mobs = new ArrayList<>();
+        for (MapObject mo : map.getMonsters()) {
+            if (mo instanceof Monster m) {
+                Point mp = m.getPosition();
+                mobs.add(AgentJson.mapOf(
+                        "objectId", m.getObjectId(),
+                        "id", m.getId(),
+                        "name", m.getName(),
+                        "hp", m.getHp(),
+                        "maxHp", m.getMaxHp(),
+                        "x", mp.x,
+                        "y", mp.y,
+                        "alive", m.isAlive()
+                ));
+            }
+        }
+
+        List<Map<String, Object>> npcs = new ArrayList<>();
+        for (MapObject mo : map.getMapObjectsInRange(new Point(0, 0), Double.POSITIVE_INFINITY,
+                List.of(server.maps.MapObjectType.NPC))) {
+            if (mo instanceof NPC n) {
+                Point np = n.getPosition();
+                npcs.add(AgentJson.mapOf(
+                        "objectId", n.getObjectId(),
+                        "id", n.getId(),
+                        "name", n.getName(),
+                        "x", np.x,
+                        "y", np.y
+                ));
+            }
+        }
+
+        List<Map<String, Object>> drops = new ArrayList<>();
+        for (MapObject mo : map.getItems()) {
+            if (mo instanceof MapItem mi) {
+                Point dp = mi.getPosition();
+                Item item = mi.getItem();
+                drops.add(AgentJson.mapOf(
+                        "objectId", mi.getObjectId(),
+                        "meso", mi.getMeso(),
+                        "itemId", item != null ? item.getItemId() : 0,
+                        "quantity", item != null ? item.getQuantity() : 0,
+                        "x", dp.x,
+                        "y", dp.y
+                ));
+            }
+        }
+
+        // MapleMap.getPortals() is commented out upstream — probe by id.
+        List<Map<String, Object>> portals = new ArrayList<>();
+        for (int i = 0; i < 64; i++) {
+            Portal p = map.getPortal(i);
+            if (p == null) {
+                continue;
+            }
+            Point pp = p.getPosition();
+            portals.add(AgentJson.mapOf(
+                    "id", p.getId(),
+                    "name", p.getName(),
+                    "targetMap", p.getTargetMapId(),
+                    "x", pp != null ? pp.x : 0,
+                    "y", pp != null ? pp.y : 0
+            ));
+        }
+
+        return AgentJson.mapOf(
+                "mode", "live",
+                "player", AgentJson.mapOf(
+                        "id", chr.getId(),
+                        "name", chr.getName(),
+                        "mapId", chr.getMapId(),
+                        "x", pos.x,
+                        "y", pos.y,
+                        "foothold", foothold,
+                        "hp", chr.getHp(),
+                        "mp", chr.getMp(),
+                        "maxHp", chr.getMaxHp(),
+                        "maxMp", chr.getMaxMp(),
+                        "job", chr.getJob() != null ? chr.getJob().getId() : 0,
+                        "level", chr.getLevel(),
+                        "exp", chr.getExp(),
+                        "mesos", chr.getMeso()
+                ),
+                "inventory", inventoryTabs(chr),
+                "mobs", mobs,
+                "npcs", npcs,
+                "drops", drops,
+                "portals", portals
+        );
+    }
+
+    private static Map<String, Object> inventoryTabs(Character chr) {
+        Map<String, Object> tabs = new LinkedHashMap<>();
+        for (InventoryType type : new InventoryType[]{
+                InventoryType.EQUIP, InventoryType.USE, InventoryType.SETUP,
+                InventoryType.ETC, InventoryType.CASH, InventoryType.EQUIPPED
+        }) {
+            Inventory inv = chr.getInventory(type);
+            List<Map<String, Object>> items = new ArrayList<>();
+            if (inv != null) {
+                for (Item item : inv.list()) {
+                    if (item == null) {
+                        continue;
+                    }
+                    items.add(AgentJson.mapOf(
+                            "slot", (int) item.getPosition(),
+                            "itemId", item.getItemId(),
+                            "quantity", (int) item.getQuantity()
+                    ));
+                }
+            }
+            tabs.put(type.name().toLowerCase(), items);
+        }
+        return tabs;
+    }
+
+    /** Headless demo world for protocol smoke without Cosmic-client. */
+    private static final class DemoWorld {
+        private int x = 100;
+        private int y = -100;
+        private int hp = 500;
+        private int mp = 200;
+        private int mesos = 1000;
+        private final AtomicInteger nextOid = new AtomicInteger(1000);
+        private final List<DemoMob> mobs = new ArrayList<>();
+        private final List<DemoDrop> drops = new ArrayList<>();
+        private final List<Map<String, Object>> bag = new ArrayList<>();
+
+        DemoWorld() {
+            mobs.add(new DemoMob(nextOid.getAndIncrement(), 100100, "Snail", 8, 8, 150, -100));
+            mobs.add(new DemoMob(nextOid.getAndIncrement(), 100101, "Blue Snail", 15, 15, 220, -100));
+            bag.add(AgentJson.mapOf("slot", 1, "itemId", 2000000, "quantity", 10));
+        }
+
+        Map<String, Object> snapshot() {
+            List<Map<String, Object>> mobJson = new ArrayList<>();
+            for (DemoMob m : mobs) {
+                if (!m.alive) {
+                    continue;
+                }
+                mobJson.add(AgentJson.mapOf(
+                        "objectId", m.objectId,
+                        "id", m.id,
+                        "name", m.name,
+                        "hp", m.hp,
+                        "maxHp", m.maxHp,
+                        "x", m.x,
+                        "y", m.y,
+                        "alive", true
+                ));
+            }
+            List<Map<String, Object>> dropJson = new ArrayList<>();
+            for (DemoDrop d : drops) {
+                dropJson.add(AgentJson.mapOf(
+                        "objectId", d.objectId,
+                        "meso", d.meso,
+                        "itemId", d.itemId,
+                        "quantity", d.quantity,
+                        "x", d.x,
+                        "y", d.y
+                ));
+            }
+            return AgentJson.mapOf(
+                    "mode", "demo",
+                    "player", AgentJson.mapOf(
+                            "id", 1,
+                            "name", "DemoAgent",
+                            "mapId", 100000000,
+                            "x", x,
+                            "y", y,
+                            "foothold", 1,
+                            "hp", hp,
+                            "mp", mp,
+                            "maxHp", 500,
+                            "maxMp", 200,
+                            "job", 0,
+                            "level", 10,
+                            "exp", 0,
+                            "mesos", mesos
+                    ),
+                    "inventory", AgentJson.mapOf("use", new ArrayList<>(bag), "equip", List.of(),
+                            "setup", List.of(), "etc", List.of(), "cash", List.of(), "equipped", List.of()),
+                    "mobs", mobJson,
+                    "npcs", List.of(AgentJson.mapOf(
+                            "objectId", 9, "id", 1010100, "name", "Demo NPC", "x", 300, "y", -100
+                    )),
+                    "drops", dropJson,
+                    "portals", List.of(AgentJson.mapOf(
+                            "id", 0, "name", "sp", "targetMap", 100000000, "x", 0, "y", -100
+                    ))
+            );
+        }
+
+        Map<String, Object> move(int nx, int ny) {
+            this.x = nx;
+            this.y = ny;
+            return AgentJson.mapOf("ok", true, "x", x, "y", y, "mode", "demo");
+        }
+
+        Map<String, Object> attack(Integer objectId, int dmg) {
+            DemoMob target = null;
+            for (DemoMob m : mobs) {
+                if (!m.alive) {
+                    continue;
+                }
+                if (objectId == null || m.objectId == objectId) {
+                    target = m;
+                    break;
+                }
+            }
+            if (target == null) {
+                return AgentJson.mapOf("ok", false, "error", "no_monster");
+            }
+            int before = target.hp;
+            target.hp = Math.max(0, target.hp - dmg);
+            if (target.hp == 0) {
+                target.alive = false;
+                drops.add(new DemoDrop(nextOid.getAndIncrement(), 50, 0, 0, target.x, target.y));
+            }
+            return AgentJson.mapOf(
+                    "ok", true,
+                    "objectId", target.objectId,
+                    "mobId", target.id,
+                    "damage", dmg,
+                    "hpBefore", before,
+                    "hpAfter", target.hp,
+                    "mode", "demo"
+            );
+        }
+
+        Map<String, Object> loot(Integer objectId) {
+            DemoDrop found = null;
+            int idx = -1;
+            for (int i = 0; i < drops.size(); i++) {
+                DemoDrop d = drops.get(i);
+                if (objectId == null || d.objectId == objectId) {
+                    found = d;
+                    idx = i;
+                    break;
+                }
+            }
+            if (found == null) {
+                return AgentJson.mapOf("ok", false, "error", "no_drop");
+            }
+            drops.remove(idx);
+            if (found.meso > 0) {
+                mesos += found.meso;
+            }
+            if (found.itemId > 0) {
+                bag.add(AgentJson.mapOf("slot", bag.size() + 1, "itemId", found.itemId, "quantity", found.quantity));
+            }
+            return AgentJson.mapOf("ok", true, "objectId", found.objectId, "mode", "demo");
+        }
+
+        Map<String, Object> inventory() {
+            return AgentJson.mapOf(
+                    "tabs", AgentJson.mapOf("use", new ArrayList<>(bag), "equip", List.of(),
+                            "setup", List.of(), "etc", List.of(), "cash", List.of(), "equipped", List.of()),
+                    "mode", "demo"
+            );
+        }
+
+        private static final class DemoMob {
+            final int objectId;
+            final int id;
+            final String name;
+            int hp;
+            final int maxHp;
+            final int x;
+            final int y;
+            boolean alive = true;
+
+            DemoMob(int objectId, int id, String name, int hp, int maxHp, int x, int y) {
+                this.objectId = objectId;
+                this.id = id;
+                this.name = name;
+                this.hp = hp;
+                this.maxHp = maxHp;
+                this.x = x;
+                this.y = y;
+            }
+        }
+
+        private static final class DemoDrop {
+            final int objectId;
+            final int meso;
+            final int itemId;
+            final int quantity;
+            final int x;
+            final int y;
+
+            DemoDrop(int objectId, int meso, int itemId, int quantity, int x, int y) {
+                this.objectId = objectId;
+                this.meso = meso;
+                this.itemId = itemId;
+                this.quantity = quantity;
+                this.x = x;
+                this.y = y;
+            }
+        }
+    }
+}

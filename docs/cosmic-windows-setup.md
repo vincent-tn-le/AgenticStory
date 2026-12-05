@@ -206,24 +206,21 @@ Expect Docker Desktop on Windows to behave better for stock `docker compose up` 
 
 ---
 
-## 7) Mode A hooks (not Phase 1 — pointer only)
+## 7) Mode A hooks (control-plane)
 
-Later agent work adds a **server control-plane** (e.g. WS/JSON-RPC) on a Cosmic fork — not a TypeScript SDK yet.
+Mode A ships in AgenticStory as `cosmic-hooks/` (overlay, not a full Cosmic vendor). After Phase 1 world works:
 
-Natural plug-in points in Cosmic (for a future fork):
+1. `.\cosmic-hooks\apply.ps1 -CosmicPath C:\Repos\cosmic-world\Cosmic`
+2. Rebuild Cosmic; look for `Mode A agent control-plane listening on http://127.0.0.1:8765/rpc`
+3. Use `packages/maple-sdk` (`session.demo` without client, or `attach` with Cosmic-client online)
 
-- Startup: `net.server.Server#init` / `main` (`Server.java`) — spin up the agent listener after “online”
-- Session / player: `client.Client`, `client.Character` — drive an in-process player session and read state
-- Channel gameplay handlers under `net.server.channel.handlers` — observe or inject actions
-
-Keep agent affordances in an adapter layer; avoid random gameplay mods unless required for headless bots.
+Full runbook: [`mode-a-windows.md`](./mode-a-windows.md).
 
 ---
 
 ## 8) Exact next step for Vincent
 
-1. On the Windows PC: clone Cosmic + Cosmic-client (with Git LFS).
-2. Copy `/cursor/stores/self/internal/cosmic-handoff/` tips into that tree (at least `docker-compose.override.yml`).
-3. `docker compose up --build` until you see **Cosmic is now online**.
-4. Install the client per Cosmic-client README; login `admin`/`admin`; create a char; walk a map.
-5. Handoff is in **AgenticStory** on GitHub. Phase 2 / Mode A should fork Cosmic and land changes in this repo (or a sibling).
+1. On the Windows PC: clone Cosmic + Cosmic-client (with Git LFS) if not already.
+2. Copy AgenticStory `compose/docker-compose.override.yml` into Cosmic; set `DB_PASS: "cosmic"`.
+3. `docker compose up --build` until **Cosmic is now online**; client login smoke.
+4. Apply Mode A: `AgenticStory\cosmic-hooks\apply.ps1` → rebuild → `npm run smoke` in `packages\maple-sdk`.

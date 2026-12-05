@@ -14,12 +14,15 @@ Upstream (do not vendor Nexon assets here):
 | Path | Purpose |
 | --- | --- |
 | `docs/cosmic-windows-setup.md` | Windows PC: Docker server + Cosmic-client install + first login |
+| `docs/mode-a-windows.md` | Apply Mode A hooks, rebuild Cosmic, run SDK against `:8765` |
 | `compose/docker-compose.override.yml` | MySQL healthcheck, `MYSQL_ROOT_HOST=%`, password `cosmic` |
 | `compose/env.example` | Port / DB notes |
-| `notes/MODE-A-HOOKS.md` | Where Mode A control-plane hooks will plug in later |
+| `cosmic-hooks/` | Mode A Java overlay + `apply.ps1` / `apply.sh` (not a full Cosmic fork) |
+| `packages/maple-sdk/` | TypeScript `sdk.connect` / `getState` / move·attack·loot·inventory |
+| `notes/MODE-A-HOOKS.md` | Hook surfaces + protocol |
 | `notes/vendor-pins.md` | Cosmic / Cosmic-client commits verified with this handoff |
 
-## Quick start (Windows)
+## Quick start (Windows world)
 
 1. Clone Cosmic + Cosmic-client (Git LFS) next to your play folder (e.g. `C:\Repos\cosmic-world\`).
 2. Copy `compose/docker-compose.override.yml` into the Cosmic clone root.
@@ -29,8 +32,28 @@ Upstream (do not vendor Nexon assets here):
 
 Full checklist: [`docs/cosmic-windows-setup.md`](docs/cosmic-windows-setup.md).
 
-## Out of scope (this commit)
+## Mode A (agent control-plane)
 
-- TypeScript agent SDK
-- Mode A WebSocket/JSON-RPC control plane (see `notes/MODE-A-HOOKS.md` only)
+```powershell
+.\cosmic-hooks\apply.ps1 -CosmicPath C:\Repos\cosmic-world\Cosmic
+# rebuild Cosmic, then:
+cd packages\maple-sdk
+npm install
+npm run smoke -- --url http://127.0.0.1:8765
+```
+
+Details: [`docs/mode-a-windows.md`](docs/mode-a-windows.md). Cloud agents can run `npm test` in `packages/maple-sdk` against an in-process mock plane (no Windows client).
+
+## Vendor strategy
+
+- **Do not** submodule the full Cosmic tree here (huge WZ; AGPL distribution boundary).
+- Keep Cosmic as a **sibling clone** at the pin in `notes/vendor-pins.md`.
+- Mode A ships as a **copy + one Server.java patch** overlay (`cosmic-hooks/`).
+- Optional later: publish a thin Cosmic fork that already contains the overlay for easier pulls.
+
+## Out of scope (still)
+
+- TypeScript Maple packet client
+- Official Nexon botting
+- Porcelain `bot.*` / overnight solo farm (next after plumbing)
 - Redistributing MapleStory installers or WZ binaries

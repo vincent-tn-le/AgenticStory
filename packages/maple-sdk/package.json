@@ -1,0 +1,33 @@
+{
+  "name": "@agenticstory/maple-sdk",
+  "version": "0.1.0",
+  "description": "Mode A TypeScript plumbing for Cosmic GMS v83 agent control-plane",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "tsx --test test/smoke.test.ts",
+    "smoke": "tsx src/smoke-cli.ts",
+    "mock": "tsx src/mock-cli.ts"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^22.10.1",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}
