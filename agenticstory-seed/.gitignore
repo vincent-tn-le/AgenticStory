@@ -1,0 +1,16 @@
+# Never commit Nexon / client binaries
+*.wz
+*.exe
+*.msi
+HShield/
+
+# Local Cosmic / MySQL state if someone nests a clone here
+**/database/docker-db-data/
+.env
+*.jar
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

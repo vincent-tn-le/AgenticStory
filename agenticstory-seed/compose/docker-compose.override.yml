@@ -1,0 +1,38 @@
+# Place next to upstream Cosmic/docker-compose.yml
+# Docker Compose auto-merges this file automatically.
+#
+# Fixes:
+# 1) Wait for MySQL healthy before Cosmic starts
+# 2) Allow root from Cosmic's 172.* container IP
+# 3) Use an explicit password (empty-root is flaky on MySQL 8 + Docker Desktop)
+#
+# REQUIRED once (matches MYSQL_ROOT_PASSWORD below):
+#   In Cosmic/config.yaml set:  DB_PASS: "cosmic"
+#
+# REQUIRED if you ever saw Access denied / reused an old DB folder:
+#   docker compose down
+#   Remove-Item -Recurse -Force .\database\docker-db-data
+#   # Confirm it's gone:  Test-Path .\database\docker-db-data   → False
+#   docker compose up --build
+# Fresh MySQL logs must include "Database files initialized" / "Creating database cosmic".
+# If you only see "ready for connections" with no init, the old volume is still there.
+
+services:
+  db:
+    environment:
+      MYSQL_DATABASE: "cosmic"
+      MYSQL_ROOT_PASSWORD: "cosmic"
+      MYSQL_ROOT_HOST: "%"
+      # Do not leave empty-password mode on when using a real password
+      MYSQL_ALLOW_EMPTY_PASSWORD: "no"
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-pcosmic"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 25s
+
+  maplestory:
+    depends_on:
+      db:
+        condition: service_healthy
