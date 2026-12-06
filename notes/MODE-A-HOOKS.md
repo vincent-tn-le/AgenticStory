@@ -22,6 +22,6 @@ JSON-RPC 2.0 · `POST http://127.0.0.1:8765/rpc`
 
 Methods: `ping`, `session.list|demo|attach|detach`, `state.get`, `action.move|attack|loot|inventory`, `login.helpers`.
 
-TS client: `packages/maple-sdk` (`connect`, `getState`, move/attack/loot/inventory).
+TS client: `packages/maple-sdk` — `sdk.*` plumbing, `bot.*` porcelain, `npm run farm` solo loop.
 
-Windows runbook: `docs/mode-a-windows.md`.
+Windows runbooks: `docs/mode-a-windows.md`, `docs/solo-farm-windows.md`.

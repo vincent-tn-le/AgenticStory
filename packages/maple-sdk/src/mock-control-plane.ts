@@ -20,6 +20,8 @@ type Session = {
   token: string;
   x: number;
   y: number;
+  hp: number;
+  maxHp: number;
   mesos: number;
   mobs: Array<{
     objectId: number;
@@ -30,6 +32,7 @@ type Session = {
     x: number;
     y: number;
     alive: boolean;
+    respawnAt?: number;
   }>;
   drops: Array<{
     objectId: number;
@@ -42,6 +45,11 @@ type Session = {
   bag: Array<{ slot: number; itemId: number; quantity: number }>;
   nextOid: number;
 };
+
+/** Farm-loop friendly: dead snails respawn after this many ms. */
+const MOB_RESPAWN_MS = 800;
+/** Mild HP cost per swing so stay-alive logic can exercise in dry-run. */
+const ATTACK_HP_COST = 12;
 
 function readBody(req: IncomingMessage): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -66,18 +74,43 @@ function newDemoSession(): Session {
     token: randomUUID(),
     x: 100,
     y: -100,
+    hp: 500,
+    maxHp: 500,
     mesos: 1000,
     nextOid: 1000,
     mobs: [
       { objectId: 1000, id: 100100, name: "Snail", hp: 8, maxHp: 8, x: 150, y: -100, alive: true },
       { objectId: 1001, id: 100101, name: "Blue Snail", hp: 15, maxHp: 15, x: 220, y: -100, alive: true },
+      { objectId: 1002, id: 100100, name: "Snail", hp: 8, maxHp: 8, x: 280, y: -100, alive: true },
     ],
     drops: [],
     bag: [{ slot: 1, itemId: 2000000, quantity: 10 }],
   };
 }
 
+function tickRespawns(s: Session) {
+  const now = Date.now();
+  for (const m of s.mobs) {
+    if (!m.alive && m.respawnAt != null && now >= m.respawnAt) {
+      m.alive = true;
+      m.hp = m.maxHp;
+      m.respawnAt = undefined;
+      // nudge x slightly so the farm loop keeps moving
+      m.x = 140 + ((m.objectId * 37) % 200);
+    }
+  }
+}
+
+/** Soft regen so dry-run stay-alive can recover without a useItem RPC yet. */
+function tickRegen(s: Session) {
+  if (s.hp < s.maxHp) {
+    s.hp = Math.min(s.maxHp, s.hp + 8);
+  }
+}
+
 function snapshot(s: Session) {
+  tickRespawns(s);
+  tickRegen(s);
   return {
     mode: "demo",
     player: {
@@ -87,9 +120,9 @@ function snapshot(s: Session) {
       x: s.x,
       y: s.y,
       foothold: 1,
-      hp: 500,
+      hp: s.hp,
       mp: 200,
-      maxHp: 500,
+      maxHp: s.maxHp,
       maxMp: 200,
       job: 0,
       level: 10,
@@ -107,7 +140,10 @@ function snapshot(s: Session) {
     mobs: s.mobs.filter((m) => m.alive),
     npcs: [{ objectId: 9, id: 1010100, name: "Demo NPC", x: 300, y: -100 }],
     drops: [...s.drops],
-    portals: [{ id: 0, name: "sp", targetMap: 100000000, x: 0, y: -100 }],
+    portals: [
+      { id: 0, name: "sp", targetMap: 100000000, x: 0, y: -100 },
+      { id: 1, name: "west00", targetMap: 100000001, x: -200, y: -100 },
+    ],
   };
 }
 
@@ -195,6 +231,7 @@ export async function startMockControlPlane(port = 0): Promise<MockPlane> {
           case "action.attack":
           case "attack": {
             const s = requireSession();
+            tickRespawns(s);
             const objectId = params.objectId != null ? Number(params.objectId) : undefined;
             const damage = params.damage != null ? Number(params.damage) : 1000;
             const target =
@@ -205,8 +242,11 @@ export async function startMockControlPlane(port = 0): Promise<MockPlane> {
             }
             const before = target.hp;
             target.hp = Math.max(0, target.hp - damage);
+            // Dry-run stay-alive: each swing costs a little HP.
+            s.hp = Math.max(1, s.hp - ATTACK_HP_COST);
             if (target.hp === 0) {
               target.alive = false;
+              target.respawnAt = Date.now() + MOB_RESPAWN_MS;
               s.drops.push({
                 objectId: ++s.nextOid,
                 meso: 50,

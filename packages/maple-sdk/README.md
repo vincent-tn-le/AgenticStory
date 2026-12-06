@@ -1,38 +1,51 @@
 # `@agenticstory/maple-sdk`
 
-TypeScript **plumbing** for Mode A (Cosmic server control-plane). Structured state in; async action RPCs out. Not a packet client.
+TypeScript SDK for Mode A (Cosmic server control-plane). Structured state in; async action RPCs out. Not a packet client.
+
+- **`sdk.*`** — plumbing: `connect`, `getState`, move / attack / loot / inventory, `waitForCondition`
+- **`bot.*`** — porcelain: `navigateTo`, `portalTo`, `killMob`, `lootItem`
+- **`runFarmLoop`** — one solo overnight-style farm (loot → kill → stay alive)
 
 ## Install (from this repo)
 
 ```bash
 cd packages/maple-sdk
 npm install
-npm test          # mock control-plane smoke
+npm test
 npm run smoke -- --mock
+npm run farm -- --mock --ticks 30
 ```
 
 Against a patched Cosmic on Windows:
 
 ```bash
-npm run smoke -- --url http://127.0.0.1:8765
-# or attach a live character after Cosmic-client login:
-npm run smoke -- --url http://127.0.0.1:8765 --attach Admin
+# headless demo world inside Cosmic (no Maple client)
+npm run farm -- --url http://127.0.0.1:8765 --ticks 50
+
+# live character after Cosmic-client login
+npm run farm -- --url http://127.0.0.1:8765 --attach Admin --duration 3600
 ```
+
+Overnight runbook: [`docs/solo-farm-windows.md`](../../docs/solo-farm-windows.md).
 
 ## Usage
 
 ```ts
-import { connect } from "@agenticstory/maple-sdk";
+import { connect, createBot, runFarmLoop } from "@agenticstory/maple-sdk";
 
 const sdk = await connect({ url: "http://127.0.0.1:8765" });
-await sdk.demo();                 // headless protocol smoke
-// await sdk.attach("Admin");     // live Cosmic character
+await sdk.demo();                 // or sdk.attach("Admin")
+const bot = createBot(sdk);
+await bot.killMob({ damage: 1000 });
+await bot.lootItem();
 
-const state = await sdk.getState();
-await sdk.move(state.player.x + 40, state.player.y);
-await sdk.attack({ damage: 1000 });
-await sdk.loot();
-await sdk.inventory();
+await runFarmLoop(sdk, { ticks: 40, onTick: console.log });
 ```
 
-Porcelain (`bot.navigateTo`, etc.) is intentionally deferred.
+## Knowledge stubs
+
+Curated markdown under `knowledge/` (maps, early mobs, Henesys starter). The farm CLI prints the starter stub unless `--no-knowledge`.
+
+## Scope
+
+One solo bot. No multi-agent. Navigation is best-effort same-map move (no foothold graph yet).
