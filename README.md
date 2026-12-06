@@ -15,10 +15,11 @@ Upstream (do not vendor Nexon assets here):
 | --- | --- |
 | `docs/cosmic-windows-setup.md` | Windows PC: Docker server + Cosmic-client install + first login |
 | `docs/mode-a-windows.md` | Apply Mode A hooks, rebuild Cosmic, run SDK against `:8765` |
+| `docs/solo-farm-windows.md` | One solo overnight farm loop (mock dry-run + live attach) |
 | `compose/docker-compose.override.yml` | MySQL healthcheck, `MYSQL_ROOT_HOST=%`, password `cosmic` |
 | `compose/env.example` | Port / DB notes |
 | `cosmic-hooks/` | Mode A Java overlay + `apply.ps1` / `apply.sh` (not a full Cosmic fork) |
-| `packages/maple-sdk/` | TypeScript `sdk.connect` / `getState` / move·attack·loot·inventory |
+| `packages/maple-sdk/` | TypeScript `sdk.*` + `bot.*` + `npm run farm` solo loop |
 | `notes/MODE-A-HOOKS.md` | Hook surfaces + protocol |
 | `notes/vendor-pins.md` | Cosmic / Cosmic-client commits verified with this handoff |
 
@@ -40,9 +41,11 @@ Full checklist: [`docs/cosmic-windows-setup.md`](docs/cosmic-windows-setup.md).
 cd packages\maple-sdk
 npm install
 npm run smoke -- --url http://127.0.0.1:8765
+npm run farm -- --mock --ticks 30          # any machine
+npm run farm -- --url http://127.0.0.1:8765 --attach Admin --duration 3600
 ```
 
-Details: [`docs/mode-a-windows.md`](docs/mode-a-windows.md). Cloud agents can run `npm test` in `packages/maple-sdk` against an in-process mock plane (no Windows client).
+Details: [`docs/mode-a-windows.md`](docs/mode-a-windows.md), overnight: [`docs/solo-farm-windows.md`](docs/solo-farm-windows.md). Cloud agents can run `npm test` / `npm run farm -- --mock` (no Windows client).
 
 ## Vendor strategy
 
@@ -55,5 +58,5 @@ Details: [`docs/mode-a-windows.md`](docs/mode-a-windows.md). Cloud agents can ru
 
 - TypeScript Maple packet client
 - Official Nexon botting
-- Porcelain `bot.*` / overnight solo farm (next after plumbing)
+- Multi-agent / shared shard (after one solo bot is solid)
 - Redistributing MapleStory installers or WZ binaries

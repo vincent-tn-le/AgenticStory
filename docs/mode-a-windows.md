@@ -93,7 +93,9 @@ Keep 8765 off the game ports. Bind defaults to `127.0.0.1`.
 | SDK + mock plane protocol smoke | Yes | Optional |
 | Patched Cosmic + `session.demo` | Needs full Cosmic+MySQL bring-up | Yes |
 | `session.attach` + real map/mobs/loot | No (no client) | Yes — Cosmic-client logged in |
-| Navigation porcelain / overnight bot | Later | Later |
+| Solo farm loop (`npm run farm`) | Mock dry-run | Live overnight with client attached |
+
+Solo overnight steps: [`solo-farm-windows.md`](./solo-farm-windows.md).
 
 ## Disable Mode A
 
