@@ -21,7 +21,7 @@ cp -v "$ROOT"/src/main/java/agent/modea/*.java "$DEST/"
 SERVER="$COSMIC/src/main/java/net/server/Server.java"
 MARKER="agent.modea.AgentControlPlane.start"
 if grep -q "$MARKER" "$SERVER"; then
-  echo "Server.java already has Mode A start hook — skipping patch."
+  echo "Server.java already has Mode A start hook - skipping patch."
 else
   python3 - <<'PY' "$SERVER" "$ROOT/patches/Server.java.snippet.txt"
 import sys
