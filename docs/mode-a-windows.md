@@ -26,6 +26,8 @@ cd C:\path\to\AgenticStory
 
 This copies `agent.modea.*` into Cosmic and patches `Server.java` to start the control-plane after **Cosmic is now online**.
 
+**Re-apply whenever Cosmic Java or AgenticStory hooks change** (pull Cosmic, edit `Server.java`, or pull new `cosmic-hooks/`). Full checklist: [`notes/MODE-A-HOOKS.md`](../notes/MODE-A-HOOKS.md) § Re-apply.
+
 ## 2) Compose override (Docker host access)
 
 If Cosmic runs in Docker, copy (or re-copy) AgenticStory’s override into the Cosmic root so Mode A is published and reachable from Windows:
@@ -98,8 +100,11 @@ import { connect } from "@agenticstory/maple-sdk";
 const sdk = await connect({ url: "http://127.0.0.1:8765" });
 await sdk.attach("Admin");
 console.log(await sdk.getState());
-await sdk.move(200, -100);
+await sdk.move(200, -100);          // relocates + syncs client sprite
+await sdk.attack({ objectId });     // omit damage → Ctrl/basic WATK swing
 ```
+
+Live farm (visible move + attack): [`solo-farm-windows.md`](./solo-farm-windows.md).
 
 ## Ports
 

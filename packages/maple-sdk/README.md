@@ -22,11 +22,12 @@ Against a patched Cosmic on Windows:
 # headless demo world inside Cosmic (no Maple client)
 npm run farm -- --url http://127.0.0.1:8765 --ticks 50
 
-# live character after Cosmic-client login
+# live character after Cosmic-client login (omit --damage for real WATK swings)
 npm run farm -- --url http://127.0.0.1:8765 --attach Admin --duration 3600
 ```
 
-Overnight runbook: [`docs/solo-farm-windows.md`](../../docs/solo-farm-windows.md).
+Overnight runbook: [`docs/solo-farm-windows.md`](../../docs/solo-farm-windows.md).  
+Re-apply Cosmic hooks: [`notes/MODE-A-HOOKS.md`](../../notes/MODE-A-HOOKS.md).
 
 ## Usage
 
@@ -34,12 +35,12 @@ Overnight runbook: [`docs/solo-farm-windows.md`](../../docs/solo-farm-windows.md
 import { connect, createBot, runFarmLoop } from "@agenticstory/maple-sdk";
 
 const sdk = await connect({ url: "http://127.0.0.1:8765" });
-await sdk.demo();                 // or sdk.attach("Admin")
+await sdk.attach("Admin");        // or sdk.demo()
 const bot = createBot(sdk);
-await bot.killMob({ damage: 1000 });
-await bot.lootItem();
+await bot.killMob();              // move beside mob → face → Ctrl/basic attack
+await bot.lootItem();             // must be in range; failures are skippable
 
-await runFarmLoop(sdk, { ticks: 40, onTick: console.log });
+await runFarmLoop(sdk, { durationMs: 3_600_000, onTick: console.log });
 ```
 
 ## Knowledge stubs
@@ -48,4 +49,4 @@ Curated markdown under `knowledge/` (maps, early mobs, Henesys starter). The far
 
 ## Scope
 
-One solo bot. No multi-agent. Navigation is best-effort same-map move (no foothold graph yet).
+One solo bot. No multi-agent. Navigation is best-effort same-map move (no foothold graph yet). Live attack uses Cosmic close-range / ranged opcodes, not silent vac kill-all.

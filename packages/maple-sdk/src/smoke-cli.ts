@@ -47,7 +47,9 @@ async function main() {
 
     state = await sdk.getState();
     if (state.drops[0]) {
-      console.log("loot", await sdk.loot({ objectId: state.drops[0].objectId }));
+      const drop = state.drops[0];
+      await sdk.move(drop.x, drop.y);
+      console.log("loot", await sdk.loot({ objectId: drop.objectId }));
     }
 
     console.log("inventory", await sdk.inventory());

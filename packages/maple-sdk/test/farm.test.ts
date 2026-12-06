@@ -60,6 +60,27 @@ describe("solo farm loop (mock)", () => {
     assert.ok(result.kills >= 3, `expected several kills, got ${result.kills}`);
     assert.ok(result.loots >= 2, `expected loots, got ${result.loots}`);
     assert.ok(result.mesoDelta > 0, `expected meso gain, got ${result.mesoDelta}`);
-    assert.ok(result.summaries.some((s) => s.action.startsWith("kill")));
+    assert.ok(result.summaries.some((s) => s.action.startsWith("kill") || s.action.includes("kill#")));
+  });
+
+  it("rejects out-of-range loot (no vac) then loots after approach", async () => {
+    await sdk.detach().catch(() => undefined);
+    await sdk.demo();
+
+    const bot = createBot(sdk);
+    let state = await bot.getState();
+    const mob = nearestMob(state);
+    assert.ok(mob);
+    await bot.killMob({ objectId: mob.objectId, damage: 9999, swingPauseMs: 0 });
+    state = await sdk.waitForCondition((s) => s.drops.length > 0, { timeoutMs: 2000 });
+    const drop = state.drops[0]!;
+    await sdk.move(drop.x + 500, drop.y);
+
+    const far = await sdk.loot({ objectId: drop.objectId });
+    assert.equal(far.ok, false);
+    assert.equal(far.error, "too_far");
+
+    const { loot } = await bot.lootItem({ objectId: drop.objectId });
+    assert.equal(loot.ok, true);
   });
 });

@@ -233,7 +233,8 @@ export async function startMockControlPlane(port = 0): Promise<MockPlane> {
             const s = requireSession();
             tickRespawns(s);
             const objectId = params.objectId != null ? Number(params.objectId) : undefined;
-            const damage = params.damage != null ? Number(params.damage) : 1000;
+            // Match live Mode A: omit damage → modest basic swing (not a silent one-shot).
+            const damage = params.damage != null ? Number(params.damage) : 5;
             const target =
               s.mobs.find((m) => m.alive && (objectId == null || m.objectId === objectId)) ?? null;
             if (!target) {
@@ -256,6 +257,7 @@ export async function startMockControlPlane(port = 0): Promise<MockPlane> {
                 y: target.y,
               });
             }
+            const faceLeft = target.x < s.x;
             result = {
               ok: true,
               objectId: target.objectId,
@@ -263,6 +265,10 @@ export async function startMockControlPlane(port = 0): Promise<MockPlane> {
               damage,
               hpBefore: before,
               hpAfter: target.hp,
+              ranged: false,
+              skill: 0,
+              stance: faceLeft ? 5 : 4,
+              visible: true,
               mode: "demo",
             };
             break;
@@ -276,7 +282,18 @@ export async function startMockControlPlane(port = 0): Promise<MockPlane> {
               result = { ok: false, error: "no_drop" };
               break;
             }
-            const [drop] = s.drops.splice(idx, 1);
+            const drop = s.drops[idx]!;
+            if (Math.abs(s.x - drop.x) > 100 || Math.abs(s.y - drop.y) > 80) {
+              result = {
+                ok: false,
+                error: "too_far",
+                objectId: drop.objectId,
+                dx: Math.abs(s.x - drop.x),
+                dy: Math.abs(s.y - drop.y),
+              };
+              break;
+            }
+            s.drops.splice(idx, 1);
             if (drop.meso > 0) {
               s.mesos += drop.meso;
             }

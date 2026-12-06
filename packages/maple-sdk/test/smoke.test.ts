@@ -50,8 +50,10 @@ describe("Mode A maple-sdk smoke (mock control-plane)", () => {
     state = await sdk.waitForCondition((s) => s.drops.length > 0, { timeoutMs: 2000 });
     const drop = state.drops[0]!;
     const beforeMesos = state.player.mesos;
+    await sdk.move(drop.x, drop.y);
     const loot = await sdk.loot({ objectId: drop.objectId });
     assert.equal(loot.ok, true);
+    assert.equal(atk.visible, true);
 
     state = await sdk.getState();
     assert.ok(state.player.mesos >= beforeMesos);
