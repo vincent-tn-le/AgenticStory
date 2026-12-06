@@ -16,7 +16,7 @@ Upstream (do not vendor Nexon assets here):
 | `docs/cosmic-windows-setup.md` | Windows PC: Docker server + Cosmic-client install + first login |
 | `docs/mode-a-windows.md` | Apply Mode A hooks, rebuild Cosmic, run SDK against `:8765` |
 | `docs/solo-farm-windows.md` | One solo overnight farm loop (mock dry-run + live attach) |
-| `compose/docker-compose.override.yml` | MySQL healthcheck, `MYSQL_ROOT_HOST=%`, password `cosmic` |
+| `compose/docker-compose.override.yml` | MySQL healthcheck, `MYSQL_ROOT_HOST=%`, password `cosmic`, Mode A `8765:8765` + `AGENT_MODE_A_HOST=0.0.0.0` |
 | `compose/env.example` | Port / DB notes |
 | `cosmic-hooks/` | Mode A Java overlay + `apply.ps1` / `apply.sh` (not a full Cosmic fork) |
 | `packages/maple-sdk/` | TypeScript `sdk.*` + `bot.*` + `npm run farm` solo loop |

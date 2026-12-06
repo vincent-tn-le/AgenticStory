@@ -211,8 +211,9 @@ Expect Docker Desktop on Windows to behave better for stock `docker compose up` 
 Mode A ships in AgenticStory as `cosmic-hooks/` (overlay, not a full Cosmic vendor). After Phase 1 world works:
 
 1. `.\cosmic-hooks\apply.ps1 -CosmicPath C:\Repos\cosmic-world\Cosmic`
-2. Rebuild Cosmic; look for `Mode A agent control-plane listening on http://127.0.0.1:8765/rpc`
-3. Use `packages/maple-sdk` (`session.demo` without client, or `attach` with Cosmic-client online)
+2. Ensure Cosmic has AgenticStory’s `compose/docker-compose.override.yml` (publishes `8765:8765`, sets `AGENT_MODE_A_HOST=0.0.0.0`)
+3. Rebuild Cosmic; look for `Mode A agent control-plane listening on http://0.0.0.0:8765/rpc`, then host `curl http://127.0.0.1:8765/health`
+4. Use `packages/maple-sdk` (`session.demo` without client, or `attach` with Cosmic-client online)
 
 Full runbook: [`mode-a-windows.md`](./mode-a-windows.md).
 
