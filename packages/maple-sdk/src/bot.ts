@@ -1,6 +1,9 @@
 /**
  * Porcelain helpers on top of Mode A plumbing.
  * Effects are waited for via getState — not fire-and-forget RPC spam.
+ *
+ * Live Cosmic: move syncs the client sprite; attack uses Ctrl/basic-attack
+ * opcode packets (face mob → swing) instead of silent vac kill-all.
  */
 import type { MapleSdk } from "./client.js";
 import type {
@@ -36,11 +39,16 @@ export function nearestMob(state: GameState, opts: { maxDist?: number } = {}): M
   return best;
 }
 
-export function nearestDrop(state: GameState, opts: { maxDist?: number } = {}): DropState | null {
+export function nearestDrop(
+  state: GameState,
+  opts: { maxDist?: number; skipObjectIds?: ReadonlySet<number> } = {},
+): DropState | null {
   const maxDist = opts.maxDist ?? Infinity;
+  const skip = opts.skipObjectIds;
   let best: DropState | null = null;
   let bestD = Infinity;
   for (const drop of state.drops) {
+    if (skip?.has(drop.objectId)) continue;
     const d = dist(state.player.x, state.player.y, drop.x, drop.y);
     if (d <= maxDist && d < bestD) {
       best = drop;
@@ -55,6 +63,12 @@ export function hpRatio(state: GameState): number {
   return state.player.hp / max;
 }
 
+/** Stand slightly beside the mob so facing + melee range look natural. */
+function approachPoint(playerX: number, mob: MobState, gap: number): { x: number; y: number } {
+  const side = playerX <= mob.x ? -1 : 1;
+  return { x: mob.x + side * gap, y: mob.y };
+}
+
 export function createBot(sdk: MapleSdk) {
   return {
     sdk,
@@ -65,7 +79,7 @@ export function createBot(sdk: MapleSdk) {
 
     /**
      * Best-effort same-map walk: step toward (x, y) until close or timeout.
-     * No foothold graph yet — Cosmic Mode A `action.move` teleports within the map.
+     * Live Mode A syncs the Cosmic-client sprite via same-map warp (visible relocate).
      */
     async navigateTo(
       x: number,
@@ -74,7 +88,7 @@ export function createBot(sdk: MapleSdk) {
     ): Promise<MoveResult> {
       const tolerance = opts.tolerance ?? 8;
       const timeoutMs = opts.timeoutMs ?? 8_000;
-      const stepPauseMs = opts.stepPauseMs ?? 50;
+      const stepPauseMs = opts.stepPauseMs ?? 80;
       const start = Date.now();
       let last: MoveResult = { ok: false, x: 0, y: 0, mode: "unknown" };
 
@@ -119,20 +133,25 @@ export function createBot(sdk: MapleSdk) {
       return { moved, portal };
     },
 
-    /** Walk to a mob (if needed) and attack until dead or timeout. */
+    /**
+     * Move beside a mob (face it) and swing basic attack until dead or timeout.
+     * Omitting `damage` lets Mode A roll Ctrl/basic damage from character WATK.
+     */
     async killMob(
       opts: {
         objectId?: number;
         damage?: number;
+        /** Horizontal stand-off from mob before swinging (melee ~40, bow ~120). */
         approachDist?: number;
         timeoutMs?: number;
         maxSwings?: number;
+        swingPauseMs?: number;
       } = {},
     ): Promise<{ attacks: AttackResult[]; final: GameState }> {
-      const approachDist = opts.approachDist ?? 60;
-      const timeoutMs = opts.timeoutMs ?? 15_000;
-      const maxSwings = opts.maxSwings ?? 20;
-      const damage = opts.damage ?? 1000;
+      const approachDist = opts.approachDist ?? 40;
+      const timeoutMs = opts.timeoutMs ?? 20_000;
+      const maxSwings = opts.maxSwings ?? 40;
+      const swingPauseMs = opts.swingPauseMs ?? 350;
       const start = Date.now();
       const attacks: AttackResult[] = [];
 
@@ -150,8 +169,12 @@ export function createBot(sdk: MapleSdk) {
           throw new Error("killMob: no alive mob in state");
         }
 
-        if (dist(state.player.x, state.player.y, mob.x, mob.y) > approachDist) {
-          await this.navigateTo(mob.x, mob.y, { timeoutMs: Math.min(5_000, timeoutMs) });
+        const stand = approachPoint(state.player.x, mob, approachDist);
+        if (dist(state.player.x, state.player.y, stand.x, stand.y) > 12) {
+          await this.navigateTo(stand.x, stand.y, {
+            timeoutMs: Math.min(5_000, timeoutMs),
+            tolerance: 10,
+          });
           state = await sdk.getState();
           mob =
             opts.objectId != null
@@ -162,28 +185,36 @@ export function createBot(sdk: MapleSdk) {
           }
         }
 
-        const atk = await sdk.attack({ objectId: mob.objectId, damage });
+        const atk =
+          opts.damage != null
+            ? await sdk.attack({ objectId: mob.objectId, damage: opts.damage })
+            : await sdk.attack({ objectId: mob.objectId });
         attacks.push(atk);
         if (!atk.ok) {
           break;
         }
         if (atk.hpAfter === 0) {
-          const final = await sdk.waitForCondition(
-            (s) => !s.mobs.some((m) => m.objectId === mob!.objectId && m.alive),
-            { timeoutMs: 2_000 },
-          ).catch(() => sdk.getState());
+          const final = await sdk
+            .waitForCondition(
+              (s) => !s.mobs.some((m) => m.objectId === mob!.objectId && m.alive),
+              { timeoutMs: 2_000 },
+            )
+            .catch(() => sdk.getState());
           return { attacks, final };
+        }
+        if (swingPauseMs > 0) {
+          await new Promise((r) => setTimeout(r, swingPauseMs));
         }
       }
 
       return { attacks, final: await sdk.getState() };
     },
 
-    /** Walk to a drop and loot it (nearest if objectId omitted). */
+    /** Walk to a drop and loot it (nearest if objectId omitted). Skips when too far / unavailable. */
     async lootItem(
       opts: { objectId?: number; approachDist?: number; timeoutMs?: number } = {},
     ): Promise<{ loot: LootResult; final: GameState }> {
-      const approachDist = opts.approachDist ?? 40;
+      const approachDist = opts.approachDist ?? 35;
       const timeoutMs = opts.timeoutMs ?? 8_000;
       let state = await sdk.getState();
       let drop =
@@ -194,7 +225,7 @@ export function createBot(sdk: MapleSdk) {
         return { loot: { ok: false, error: "no_drop" }, final: state };
       }
       if (dist(state.player.x, state.player.y, drop.x, drop.y) > approachDist) {
-        await this.navigateTo(drop.x, drop.y, { timeoutMs });
+        await this.navigateTo(drop.x, drop.y, { timeoutMs, tolerance: 10 });
         state = await sdk.getState();
         drop =
           opts.objectId != null

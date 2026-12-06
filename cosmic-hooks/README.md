@@ -48,9 +48,9 @@ Ensure Cosmic’s `docker-compose.override.yml` publishes `8765:8765` (see Agent
 | `session.attach` | `characterName` | Bind to online char |
 | `session.detach` | `token` | Drop agent session |
 | `state.get` | `token` | Structured snapshot |
-| `action.move` | `token`, `x`, `y` | `MapleMap.movePlayer` / demo |
-| `action.attack` | `token`, optional `objectId`, `damage` | Prefer existing `damageMonster` |
-| `action.loot` | `token`, optional `objectId` | `Character.pickupItem` |
+| `action.move` | `token`, `x`, `y` | Face + `movePlayer` + same-map SET_FIELD client sync |
+| `action.attack` | `token`, optional `objectId`, `damage` | Ctrl/basic close-range or ranged packet + `damageMonster` (omit `damage` → WATK roll) |
+| `action.loot` | `token`, optional `objectId` | Proximity-checked `pickupItem` (no vac) |
 | `action.inventory` | `token` | Inventory tabs |
 | `login.helpers` | — | Default GM creds + Mode A notes |
 

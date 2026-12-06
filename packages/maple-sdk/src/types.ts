@@ -100,6 +100,11 @@ export interface AttackResult {
   damage?: number;
   hpBefore?: number;
   hpAfter?: number;
+  /** Live: true when Cosmic broadcast a close-range / ranged attack packet. */
+  visible?: boolean;
+  ranged?: boolean;
+  skill?: number;
+  stance?: number;
   error?: string;
   mode?: string;
 }
@@ -107,6 +112,9 @@ export interface AttackResult {
 export interface LootResult {
   ok: boolean;
   objectId?: number;
+  /** too_far | not_available | already_picked | too_soon | loot_failed | no_drop */
   error?: string;
   mode?: string;
+  dx?: number;
+  dy?: number;
 }

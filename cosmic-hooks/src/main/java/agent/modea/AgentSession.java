@@ -1,5 +1,9 @@
 /*
  * Mode A agent session — attaches to an online Character or holds a demo world.
+ *
+ * Live combat prefers Cosmic's normal opcode path (close-range / ranged attack
+ * packets + damageMonster) so the Cosmic-client shows face + swing, not silent
+ * vac / kill-all. Move syncs the attached client's sprite via same-map SET_FIELD.
  */
 package agent.modea;
 
@@ -7,18 +11,26 @@ import client.Character;
 import client.inventory.Inventory;
 import client.inventory.InventoryType;
 import client.inventory.Item;
+import client.inventory.WeaponType;
+import constants.inventory.ItemConstants;
+import net.packet.Packet;
 import net.server.Server;
 import net.server.channel.Channel;
+import net.server.channel.handlers.AbstractDealDamageHandler.AttackTarget;
 import net.server.world.World;
+import server.ItemInformationProvider;
 import server.life.Monster;
 import server.life.NPC;
+import server.maps.AbstractAnimatedMapObject;
 import server.maps.MapItem;
 import server.maps.MapObject;
 import server.maps.MapleMap;
 import server.maps.Portal;
+import tools.PacketCreator;
 
 import java.awt.Point;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -78,36 +90,86 @@ final class AgentSession {
 
     Map<String, Object> move(int x, int y) {
         if (character != null) {
+            Point from = character.getPosition();
             Point pos = new Point(x, y);
-            character.getMap().movePlayer(character, pos);
-            // also set foothold-friendly position on the character object
+            faceToward(character, pos);
+            MapleMap map = character.getMap();
+            map.movePlayer(character, pos);
             character.setPosition(pos);
-            return AgentJson.mapOf("ok", true, "x", x, "y", y, "mode", "live");
+            // Sync the attached Cosmic-client sprite (local player is client-authoritative
+            // for walk keys; SET_FIELD same-map warp is the Mode A visible-move path).
+            character.sendPacket(PacketCreator.getWarpToMap(map, 0x80, pos, character));
+            // Tell other players on the map the char relocated.
+            map.broadcastMessage(
+                    character,
+                    PacketCreator.movePlayer(
+                            character.getId(),
+                            character.getIdleMovement(),
+                            AbstractAnimatedMapObject.IDLE_MOVEMENT_PACKET_LENGTH
+                    ),
+                    false
+            );
+            return AgentJson.mapOf(
+                    "ok", true,
+                    "x", x,
+                    "y", y,
+                    "fromX", from.x,
+                    "fromY", from.y,
+                    "stance", character.getStance(),
+                    "mode", "live",
+                    "visible", true
+            );
         }
         return demo.move(x, y);
     }
 
     Map<String, Object> attack(Integer objectId, Integer damage) {
-        int dmg = damage == null ? 1000 : damage;
         if (character != null) {
             MapleMap map = character.getMap();
-            Monster target = null;
-            if (objectId != null) {
-                MapObject mo = map.getMapObject(objectId);
-                if (mo instanceof Monster m) {
-                    target = m;
-                }
-            } else {
-                for (MapObject mo : map.getMonsters()) {
-                    if (mo instanceof Monster m && m.isAlive()) {
-                        target = m;
-                        break;
-                    }
-                }
-            }
+            Monster target = resolveMonster(map, objectId);
             if (target == null) {
                 return AgentJson.mapOf("ok", false, "error", "no_monster");
             }
+            if (!target.isAlive()) {
+                return AgentJson.mapOf("ok", false, "error", "monster_dead", "objectId", target.getObjectId());
+            }
+
+            faceToward(character, target.getPosition());
+            int stance = character.getStance();
+            boolean ranged = isRangedWeapon(character);
+            int dmg = damage != null ? damage : rollBasicAttackDamage(character);
+            if (dmg < 1) {
+                dmg = 1;
+            }
+
+            int projectile = 0;
+            if (ranged) {
+                projectile = findProjectileId(character);
+                // Still show the swing even without ammo; damage still applies for Admin farm.
+            }
+
+            Map<Integer, AttackTarget> targets = new LinkedHashMap<>();
+            targets.put(target.getObjectId(), new AttackTarget((short) 0, Collections.singletonList(dmg)));
+            // 0x11 = 1 mob hit, 1 damage line — matches Ctrl / basic-attack body Cosmic expects.
+            final int numAttackedAndDamage = 0x11;
+            final int skill = 0; // basic attack (no skill key) — Ctrl path
+            final int skillLevel = 0;
+            final int speed = 4;
+            final int direction = 0;
+            final int display = 0;
+
+            Packet atkPacket = ranged
+                    ? PacketCreator.rangedAttack(
+                            character, skill, skillLevel, stance, numAttackedAndDamage,
+                            projectile, targets, speed, direction, display)
+                    : PacketCreator.closeRangeAttack(
+                            character, skill, skillLevel, stance, numAttackedAndDamage,
+                            targets, speed, direction, display);
+
+            // repeatToSource=true so the attached client plays the swing (normal handlers
+            // omit the attacker because the local client already animated from keypress).
+            map.broadcastMessage(character, atkPacket, true);
+
             int before = target.getHp();
             map.damageMonster(character, target, dmg);
             return AgentJson.mapOf(
@@ -117,9 +179,14 @@ final class AgentSession {
                     "damage", dmg,
                     "hpBefore", before,
                     "hpAfter", target.getHp(),
-                    "mode", "live"
+                    "ranged", ranged,
+                    "skill", skill,
+                    "stance", stance,
+                    "mode", "live",
+                    "visible", true
             );
         }
+        int dmg = damage == null ? 5 : damage;
         return demo.attack(objectId, dmg);
     }
 
@@ -130,17 +197,39 @@ final class AgentSession {
             if (objectId != null) {
                 ob = map.getMapObject(objectId);
             } else {
-                for (MapObject i : map.getItems()) {
-                    ob = i;
-                    break;
-                }
+                ob = nearestLootableDrop(character);
             }
-            if (!(ob instanceof MapItem)) {
+            if (!(ob instanceof MapItem mapItem)) {
                 return AgentJson.mapOf("ok", false, "error", "no_drop");
             }
-            int oid = ob.getObjectId();
-            character.pickupItem(ob);
-            return AgentJson.mapOf("ok", true, "objectId", oid, "mode", "live");
+            if (mapItem.isPickedUp()) {
+                return AgentJson.mapOf("ok", false, "error", "already_picked", "objectId", mapItem.getObjectId());
+            }
+            if (!mapItem.canBePickedBy(character)) {
+                return AgentJson.mapOf("ok", false, "error", "not_available", "objectId", mapItem.getObjectId());
+            }
+            Point charPos = character.getPosition();
+            Point dropPos = mapItem.getPosition();
+            // Tighter than ItemPickupHandler's anti-cheat window so loot never looks like vac.
+            if (Math.abs(charPos.x - dropPos.x) > 100 || Math.abs(charPos.y - dropPos.y) > 80) {
+                return AgentJson.mapOf(
+                        "ok", false,
+                        "error", "too_far",
+                        "objectId", mapItem.getObjectId(),
+                        "dx", Math.abs(charPos.x - dropPos.x),
+                        "dy", Math.abs(charPos.y - dropPos.y)
+                );
+            }
+            if (System.currentTimeMillis() - mapItem.getDropTime() < 400) {
+                return AgentJson.mapOf("ok", false, "error", "too_soon", "objectId", mapItem.getObjectId());
+            }
+            int oid = mapItem.getObjectId();
+            character.pickupItem(mapItem);
+            if (mapItem.isPickedUp()) {
+                return AgentJson.mapOf("ok", true, "objectId", oid, "mode", "live");
+            }
+            // pickupItem can no-op (full bag, quest gate, etc.) without throwing.
+            return AgentJson.mapOf("ok", false, "error", "loot_failed", "objectId", oid);
         }
         return demo.loot(objectId);
     }
@@ -336,6 +425,104 @@ final class AgentSession {
         return tabs;
     }
 
+    private static Monster resolveMonster(MapleMap map, Integer objectId) {
+        if (objectId != null) {
+            MapObject mo = map.getMapObject(objectId);
+            if (mo instanceof Monster m) {
+                return m;
+            }
+            return null;
+        }
+        for (MapObject mo : map.getMonsters()) {
+            if (mo instanceof Monster m && m.isAlive()) {
+                return m;
+            }
+        }
+        return null;
+    }
+
+    private static MapObject nearestLootableDrop(Character chr) {
+        MapleMap map = chr.getMap();
+        Point pos = chr.getPosition();
+        MapObject best = null;
+        double bestD = Double.POSITIVE_INFINITY;
+        for (MapObject mo : map.getItems()) {
+            if (!(mo instanceof MapItem mi) || mi.isPickedUp() || !mi.canBePickedBy(chr)) {
+                continue;
+            }
+            Point dp = mi.getPosition();
+            double d = pos.distanceSq(dp);
+            if (d < bestD) {
+                bestD = d;
+                best = mo;
+            }
+        }
+        return best;
+    }
+
+    /** Odd stance = face left, even = face right (Cosmic AnimatedMapObject). */
+    private static void faceToward(Character chr, Point target) {
+        Point pos = chr.getPosition();
+        boolean faceLeft = target.x < pos.x;
+        int stance = faceLeft ? 5 : 4;
+        chr.setStance(stance);
+    }
+
+    private static boolean isRangedWeapon(Character chr) {
+        Item weapon = chr.getInventory(InventoryType.EQUIPPED).getItem((short) -11);
+        if (weapon == null) {
+            return false;
+        }
+        WeaponType type = ItemInformationProvider.getInstance().getWeaponType(weapon.getItemId());
+        return type == WeaponType.BOW
+                || type == WeaponType.CROSSBOW
+                || type == WeaponType.CLAW
+                || type == WeaponType.GUN;
+    }
+
+    private static int findProjectileId(Character chr) {
+        Item weapon = chr.getInventory(InventoryType.EQUIPPED).getItem((short) -11);
+        if (weapon == null) {
+            return 0;
+        }
+        WeaponType type = ItemInformationProvider.getInstance().getWeaponType(weapon.getItemId());
+        Inventory use = chr.getInventory(InventoryType.USE);
+        if (use == null) {
+            return 0;
+        }
+        for (short i = 1; i <= use.getSlotLimit(); i++) {
+            Item item = use.getItem(i);
+            if (item == null || item.getQuantity() < 1) {
+                continue;
+            }
+            int id = item.getItemId();
+            if (type == WeaponType.BOW && ItemConstants.isArrowForBow(id)) {
+                return id;
+            }
+            if (type == WeaponType.CROSSBOW && ItemConstants.isArrowForCrossBow(id)) {
+                return id;
+            }
+            if (type == WeaponType.CLAW && ItemConstants.isThrowingStar(id)) {
+                return id;
+            }
+            if (type == WeaponType.GUN && ItemConstants.isBullet(id)) {
+                return id;
+            }
+        }
+        return 0;
+    }
+
+    /**
+     * Ctrl / basic-attack damage from character WATK — not a silent one-shot.
+     * Explicit {@code damage} RPC param still overrides (tests / GM).
+     */
+    private static int rollBasicAttackDamage(Character chr) {
+        int max = Math.max(1, chr.calculateMaxBaseDamage(Math.max(1, chr.getTotalWatk())));
+        // 55%–100% of max base, same ballpark as client basic swings.
+        double factor = 0.55 + (Math.random() * 0.45);
+        return Math.max(1, (int) Math.floor(max * factor));
+    }
+
     /** Headless demo world for protocol smoke without Cosmic-client. */
     private static final class DemoWorld {
         private int x = 100;
@@ -439,6 +626,7 @@ final class AgentSession {
                 target.alive = false;
                 drops.add(new DemoDrop(nextOid.getAndIncrement(), 50, 0, 0, target.x, target.y));
             }
+            boolean faceLeft = target.x < x;
             return AgentJson.mapOf(
                     "ok", true,
                     "objectId", target.objectId,
@@ -446,7 +634,11 @@ final class AgentSession {
                     "damage", dmg,
                     "hpBefore", before,
                     "hpAfter", target.hp,
-                    "mode", "demo"
+                    "ranged", false,
+                    "skill", 0,
+                    "stance", faceLeft ? 5 : 4,
+                    "mode", "demo",
+                    "visible", true
             );
         }
 
@@ -463,6 +655,15 @@ final class AgentSession {
             }
             if (found == null) {
                 return AgentJson.mapOf("ok", false, "error", "no_drop");
+            }
+            if (Math.abs(x - found.x) > 100 || Math.abs(y - found.y) > 80) {
+                return AgentJson.mapOf(
+                        "ok", false,
+                        "error", "too_far",
+                        "objectId", found.objectId,
+                        "dx", Math.abs(x - found.x),
+                        "dy", Math.abs(y - found.y)
+                );
             }
             drops.remove(idx);
             if (found.meso > 0) {

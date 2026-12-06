@@ -1,6 +1,9 @@
 /**
  * One solo overnight-style farm loop: loot → kill → stay alive.
  * Works against mock control-plane or live Mode A Cosmic (:8765).
+ *
+ * Live: prefers visible move + Ctrl/basic attack. Failed / unavailable loots are
+ * skipped (cooldown) and the loop prefers kill instead of loot-spam.
  */
 import { createBot, hpRatio, nearestDrop, nearestMob, type Bot } from "./bot.js";
 import type { MapleSdk } from "./client.js";
@@ -15,8 +18,16 @@ export interface FarmLoopOptions {
   tickMs?: number;
   /** Pause attacking / prefer loot when HP ratio below this */
   healThreshold?: number;
-  /** Attack damage per swing (Mode A applies directly) */
+  /**
+   * Optional damage override per swing.
+   * Omit on live Cosmic so Mode A rolls Ctrl/basic damage from character WATK.
+   * Mock/tests may pass an explicit value (e.g. 9999) to finish quickly.
+   */
   damage?: number;
+  /** How long to skip a failed drop objectId before retrying (ms). */
+  lootSkipMs?: number;
+  /** Melee stand-off used by killMob (bowman: pass ~120 via CLI later if needed). */
+  approachDist?: number;
   /** Called after each tick with a summary line */
   onTick?: (summary: FarmTickSummary) => void;
   /** Abort signal for graceful stop */
@@ -52,10 +63,14 @@ export async function runFarmLoop(
   const bot = createBot(sdk);
   const tickMs = opts.tickMs ?? 250;
   const healThreshold = opts.healThreshold ?? 0.35;
-  const damage = opts.damage ?? 1000;
+  const lootSkipMs = opts.lootSkipMs ?? 8_000;
+  const approachDist = opts.approachDist ?? 40;
   const maxTicks = opts.ticks ?? (opts.durationMs != null ? Number.POSITIVE_INFINITY : 40);
   const durationMs = opts.durationMs ?? Number.POSITIVE_INFINITY;
   const startWall = Date.now();
+
+  /** objectId → earliest time we may retry loot */
+  const lootSkipUntil = new Map<number, number>();
 
   let state = await bot.getState();
   const startMesos = state.player.mesos;
@@ -64,60 +79,99 @@ export async function runFarmLoop(
   let tick = 0;
   const summaries: FarmTickSummary[] = [];
 
+  const pruneLootSkips = (now: number) => {
+    for (const [oid, until] of lootSkipUntil) {
+      if (until <= now) lootSkipUntil.delete(oid);
+    }
+  };
+
+  const skipSet = () => new Set(lootSkipUntil.keys());
+
+  const tryLoot = async (
+    dropObjectId: number,
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const { loot } = await bot.lootItem({ objectId: dropObjectId });
+    if (loot.ok) {
+      lootSkipUntil.delete(dropObjectId);
+      return { ok: true };
+    }
+    lootSkipUntil.set(dropObjectId, Date.now() + lootSkipMs);
+    return { ok: false, error: loot.error ?? "fail" };
+  };
+
+  const tryKill = async (mobObjectId: number, mobName: string): Promise<string> => {
+    const killOpts: {
+      objectId: number;
+      damage?: number;
+      approachDist: number;
+      timeoutMs: number;
+    } = {
+      objectId: mobObjectId,
+      approachDist,
+      timeoutMs: 18_000,
+    };
+    if (opts.damage != null) {
+      killOpts.damage = opts.damage;
+    }
+    const { attacks, final } = await bot.killMob(killOpts);
+    const killed =
+      attacks.some((a) => a.ok && a.hpAfter === 0) ||
+      !final.mobs.some((m) => m.objectId === mobObjectId && m.alive);
+    if (killed) {
+      kills += 1;
+      return `kill#${mobObjectId}:${mobName}`;
+    }
+    if (attacks.length === 0) {
+      return `attack-empty:${mobName}`;
+    }
+    const last = attacks[attacks.length - 1]!;
+    return `attack#${mobObjectId} hp→${last.hpAfter ?? "?"}`;
+  };
+
   while (tick < maxTicks && Date.now() - startWall < durationMs) {
     if (opts.signal?.aborted) {
       break;
     }
     tick += 1;
+    const now = Date.now();
+    pruneLootSkips(now);
     state = await bot.getState();
     let action = "idle";
 
     try {
       if (bot.needsHeal(state, healThreshold)) {
         // Mode A has no useItem yet — stay alive by pausing combat and prioritizing loot.
-        const drop = nearestDrop(state);
+        const drop = nearestDrop(state, { skipObjectIds: skipSet() });
         if (drop) {
-          const { loot } = await bot.lootItem({ objectId: drop.objectId });
-          if (loot.ok) {
+          const result = await tryLoot(drop.objectId);
+          if (result.ok) {
             loots += 1;
             action = `heal-pause:loot#${drop.objectId}`;
           } else {
-            action = `heal-pause:loot-miss (${loot.error ?? "fail"})`;
+            action = `heal-pause:loot-skip (${result.error})`;
+            await sleep(Math.max(tickMs, 400));
           }
         } else {
           action = `heal-pause:hp=${state.player.hp}/${state.player.maxHp} (${(hpRatio(state) * 100).toFixed(0)}%)`;
           await sleep(Math.max(tickMs, 400));
         }
       } else {
-        const drop = nearestDrop(state);
+        const drop = nearestDrop(state, { skipObjectIds: skipSet() });
         const mob = nearestMob(state);
 
         if (drop) {
-          const { loot } = await bot.lootItem({ objectId: drop.objectId });
-          if (loot.ok) {
+          const result = await tryLoot(drop.objectId);
+          if (result.ok) {
             loots += 1;
             action = `loot#${drop.objectId}`;
+          } else if (mob) {
+            // Prefer kill when loot fails — avoid loot-spam loops on locked/too-far drops.
+            action = `loot-skip→${await tryKill(mob.objectId, mob.name)} (${result.error})`;
           } else {
-            action = `loot-miss (${loot.error ?? "fail"})`;
+            action = `loot-skip (${result.error})`;
           }
         } else if (mob) {
-          const { attacks, final } = await bot.killMob({
-            objectId: mob.objectId,
-            damage,
-            timeoutMs: 12_000,
-          });
-          const killed =
-            attacks.some((a) => a.ok && a.hpAfter === 0) ||
-            !final.mobs.some((m) => m.objectId === mob.objectId && m.alive);
-          if (killed) {
-            kills += 1;
-            action = `kill#${mob.objectId}:${mob.name}`;
-          } else if (attacks.length === 0) {
-            action = `attack-empty:${mob.name}`;
-          } else {
-            const last = attacks[attacks.length - 1]!;
-            action = `attack#${mob.objectId} hp→${last.hpAfter ?? "?"}`;
-          }
+          action = await tryKill(mob.objectId, mob.name);
         } else {
           // No targets — small wander so live maps can repopulate in view.
           const wanderX = state.player.x + (tick % 2 === 0 ? 40 : -40);

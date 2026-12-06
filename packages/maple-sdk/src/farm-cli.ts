@@ -7,8 +7,9 @@
  * Headless Mode A demo on Cosmic (no Maple client):
  *   npm run farm -- --url http://127.0.0.1:8765 --ticks 50
  *
- * Live character (Cosmic-client logged in):
+ * Live character (Cosmic-client logged in) — visible move + Ctrl/basic attack:
  *   npm run farm -- --url http://127.0.0.1:8765 --attach Admin --duration 3600
+ *   (omit --damage on live so Mode A rolls real WATK swings)
  */
 import { readFileSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -59,6 +60,7 @@ async function main() {
   const durationArg = argValue(args, "--duration");
   const tickMsArg = argValue(args, "--tick-ms");
   const damageArg = argValue(args, "--damage");
+  const approachArg = argValue(args, "--approach");
 
   let url = urlArg ?? "http://127.0.0.1:8765";
   let closer: (() => Promise<void>) | null = null;
@@ -92,11 +94,20 @@ async function main() {
       `start map=${start.player.mapId} hp=${start.player.hp}/${start.player.maxHp} mesos=${start.player.mesos} mobs=${start.mobs.length}`,
     );
 
+    // Live attach: omit damage so Cosmic rolls Ctrl/basic WATK. Mock/demo defaults to 1000 for fast ticks.
+    const damage =
+      damageArg != null
+        ? Number(damageArg)
+        : attach
+          ? undefined
+          : 1000;
+
     const result = await runFarmLoop(sdk, {
       ticks,
       durationMs,
       tickMs: tickMsArg != null ? Number(tickMsArg) : 200,
-      damage: damageArg != null ? Number(damageArg) : 1000,
+      damage,
+      approachDist: approachArg != null ? Number(approachArg) : 40,
       onTick: quiet
         ? undefined
         : (s) => {
