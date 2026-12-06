@@ -18,7 +18,7 @@ Write-Host "Copied Mode A Java sources -> $Dest"
 
 $src = Get-Content -Raw -Path $Server
 if ($src -match "agent\.modea\.AgentControlPlane\.start") {
-  Write-Host "Server.java already has Mode A start hook — skipping patch."
+  Write-Host "Server.java already has Mode A start hook - skipping patch."
 } else {
   $needle = '        log.info("Cosmic is now online after {} ms.", initDuration.toMillis());'
   if ($src -notlike "*$needle*") {
