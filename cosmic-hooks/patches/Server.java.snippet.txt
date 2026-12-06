@@ -1,0 +1,9 @@
+        // --- Mode A (AgenticStory cosmic-hooks) ---
+        // Starts HTTP JSON-RPC agent control-plane on 127.0.0.1:8765 by default.
+        // Override with -Dagent.modea.port=8765 or AGENT_MODE_A_PORT / AGENT_MODE_A_ENABLED=false
+        try {
+            agent.modea.AgentControlPlane.start();
+        } catch (Throwable t) {
+            log.error("Failed to start Mode A agent control-plane", t);
+        }
+        // --- end Mode A ---
