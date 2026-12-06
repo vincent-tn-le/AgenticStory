@@ -5,6 +5,7 @@
 # 1) Wait for MySQL healthy before Cosmic starts
 # 2) Allow root from Cosmic's 172.* container IP
 # 3) Use an explicit password (empty-root is flaky on MySQL 8 + Docker Desktop)
+# 4) Publish Mode A control-plane (:8765) and bind it on all interfaces inside the container
 #
 # REQUIRED once (matches MYSQL_ROOT_PASSWORD below):
 #   In Cosmic/config.yaml set:  DB_PASS: "cosmic"
@@ -16,6 +17,10 @@
 #   docker compose up --build
 # Fresh MySQL logs must include "Database files initialized" / "Creating database cosmic".
 # If you only see "ready for connections" with no init, the old volume is still there.
+#
+# Mode A security: outside Docker the overlay defaults to 127.0.0.1 (localhost-only).
+# Inside Docker it must listen on 0.0.0.0 so the published host port works — otherwise
+# curl http://127.0.0.1:8765/health on the Windows host fails (classic container loopback).
 
 services:
   db:
@@ -36,3 +41,9 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    ports:
+      # Mode A HTTP JSON-RPC (host → container). Game ports stay in upstream compose.
+      - "8765:8765"
+    environment:
+      # Explicit: Mode A binds all interfaces in-container (also auto-detected via /.dockerenv).
+      AGENT_MODE_A_HOST: "0.0.0.0"

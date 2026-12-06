@@ -1,6 +1,8 @@
 /*
  * Mode A HTTP JSON-RPC control-plane for Cosmic.
- * Starts after "Cosmic is now online". Default bind: 127.0.0.1:8765
+ * Starts after "Cosmic is now online".
+ * Default bind: 127.0.0.1:8765 (localhost-only). In Docker: 0.0.0.0:8765 so the host can reach it.
+ * Override with agent.modea.host / AGENT_MODE_A_HOST (or .bind / AGENT_MODE_A_BIND).
  */
 package agent.modea;
 
@@ -15,6 +17,8 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Map;
 import java.util.concurrent.Executors;
 
@@ -40,7 +44,7 @@ public final class AgentControlPlane {
         if (portProp != null && !portProp.isBlank()) {
             port = Integer.parseInt(portProp.trim());
         }
-        String host = System.getProperty("agent.modea.host", System.getenv().getOrDefault("AGENT_MODE_A_HOST", "127.0.0.1"));
+        String host = resolveBindHost();
         boolean enabled = !"false".equalsIgnoreCase(
                 System.getProperty("agent.modea.enabled", System.getenv().getOrDefault("AGENT_MODE_A_ENABLED", "true"))
         );
@@ -66,6 +70,52 @@ public final class AgentControlPlane {
             log.error("Failed to bind Mode A agent control-plane on {}:{}", host, port, e);
             throw new IllegalStateException(e);
         }
+    }
+
+    /**
+     * Explicit override wins. Otherwise: 0.0.0.0 inside Docker (so published ports work),
+     * 127.0.0.1 elsewhere (do not expose the control-plane on the LAN by accident).
+     */
+    static String resolveBindHost() {
+        String explicit = firstNonBlank(
+                System.getProperty("agent.modea.bind"),
+                System.getProperty("agent.modea.host"),
+                System.getenv("AGENT_MODE_A_BIND"),
+                System.getenv("AGENT_MODE_A_HOST")
+        );
+        if (explicit != null) {
+            return explicit.trim();
+        }
+        return runningInDocker() ? "0.0.0.0" : "127.0.0.1";
+    }
+
+    static boolean runningInDocker() {
+        if (Files.exists(Path.of("/.dockerenv"))) {
+            return true;
+        }
+        // Compose / k8s often set this; treat as a Docker-ish runtime.
+        String inContainer = System.getenv("AGENT_MODE_A_IN_CONTAINER");
+        if (inContainer != null && !"false".equalsIgnoreCase(inContainer.trim())) {
+            return true;
+        }
+        try {
+            String cgroup = Files.readString(Path.of("/proc/1/cgroup"));
+            return cgroup.contains("docker") || cgroup.contains("containerd") || cgroup.contains("/kubepods");
+        } catch (IOException ignored) {
+            return false;
+        }
+    }
+
+    private static String firstNonBlank(String... values) {
+        if (values == null) {
+            return null;
+        }
+        for (String v : values) {
+            if (v != null && !v.isBlank()) {
+                return v;
+            }
+        }
+        return null;
     }
 
     public static synchronized void stop() {

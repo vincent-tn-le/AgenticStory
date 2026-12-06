@@ -4,7 +4,7 @@ Mode A is implemented as an **overlay** in this repo: `cosmic-hooks/`. Apply ont
 
 ## Attachment surfaces (used)
 
-1. **`net.server.Server`** — after “Cosmic is now online”, start `agent.modea.AgentControlPlane` (HTTP JSON-RPC on `127.0.0.1:8765`).
+1. **`net.server.Server`** — after “Cosmic is now online”, start `agent.modea.AgentControlPlane` (HTTP JSON-RPC on `127.0.0.1:8765` by default; `0.0.0.0` in Docker + published `8765`).
 2. **`client.Character` / `server.maps.MapleMap`** — `state.get`, `action.move` (`movePlayer`), `action.attack` (`damageMonster`), `action.loot` (`pickupItem`), inventory tabs.
 3. **Online player storage** — `session.list` / `session.attach` via world/channel `PlayerStorage`.
 4. **`session.demo`** — in-process demo world for protocol smoke **without** Cosmic-client.
